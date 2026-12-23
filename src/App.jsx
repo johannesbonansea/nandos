@@ -15,10 +15,16 @@ const toArray = (val, fallback) => {
   return fallback;
 };
 
+// Ordenação alfabética (A-Z) ignorando maiúsculas/minúsculas
+const sortByName = (list) =>
+  [...list].sort((a, b) =>
+    (a?.name || '').localeCompare(b?.name || '', undefined, { sensitivity: 'base' })
+  );
+
 // ==========================================
 // DEFAULT DATA
 // ==========================================
-const defaultRoles = [
+const defaultRoles = sortByName([
   { id: 1, name: 'CS', isBOH: false },
   { id: 2, name: 'Cashier', isBOH: false },
   { id: 3, name: 'Host', isBOH: false },
@@ -28,9 +34,9 @@ const defaultRoles = [
   { id: 7, name: 'Co Ord', isBOH: false },
   { id: 8, name: 'Kitchen', isBOH: true },
   { id: 9, name: 'Manager', isBOH: false },
-];
+]);
 
-const defaultEmployees = [
+const defaultEmployees = sortByName([
   { id: 1, name: 'Naomi', role: 'CS', under18: false },
   { id: 2, name: 'Denise', role: 'Cashier', under18: false },
   { id: 3, name: 'Mark', role: 'Host', under18: true },
@@ -49,7 +55,7 @@ const defaultEmployees = [
   { id: 16, name: 'Alina', role: 'Manager', under18: false },
   { id: 17, name: 'David', role: 'Manager', under18: false },
   { id: 18, name: 'Marta', role: 'Manager', under18: false },
-];
+]);
 
 const defaultBreakRules = [
   { id: 1, minHours: 0, maxHours: 3.99, breakText: '0' },
@@ -109,6 +115,20 @@ const parseBreakTotalMins = (text) => {
     .reduce((sum, part) => sum + (parseInt(part.trim(), 10) || 0), 0);
 };
 
+// Calcula horários decimais e duração total do turno
+const getShiftTiming = (startH, startM, endH, endM) => {
+  const startDecimal = parseInt(startH, 10) + parseInt(startM, 10) / 60;
+  const endDecimal = parseInt(endH, 10) + parseInt(endM, 10) / 60;
+  const adjustedEnd = endDecimal < startDecimal ? endDecimal + 24 : endDecimal;
+  const duration = adjustedEnd - startDecimal;
+
+  const isDual = startDecimal < 14 && adjustedEnd > 18;
+  const isAMOnly = startDecimal < 14 && adjustedEnd <= 18;
+  const isPMOnly = startDecimal >= 14;
+
+  return { startDecimal, adjustedEnd, duration, isDual, isAMOnly, isPMOnly };
+};
+
 // Insere novo turno na ordem de horário dentro do seu grupo (FOH ou BOH)
 const insertShiftOrdered = (currentShifts, newShift) => {
   const group = currentShifts.filter(s => s.isBOH === newShift.isBOH);
@@ -136,11 +156,20 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('sheet');
   const [syncStatus, setSyncStatus] = useState(IS_CLOUD_ENABLED ? 'loading' : 'local');
 
-  const [roles, setRoles] = useState(() => JSON.parse(localStorage.getItem('roles')) || defaultRoles);
-  const [employees, setEmployees] = useState(() => JSON.parse(localStorage.getItem('employees')) || defaultEmployees);
+  const [roles, setRoles] = useState(() =>
+    sortByName(JSON.parse(localStorage.getItem('roles')) || defaultRoles)
+  );
+  const [employees, setEmployees] = useState(() =>
+    sortByName(JSON.parse(localStorage.getItem('employees')) || defaultEmployees)
+  );
   const [breakRules, setBreakRules] = useState(() => JSON.parse(localStorage.getItem('breakRules_v2')) || defaultBreakRules);
   const [tasks, setTasks] = useState(() => JSON.parse(localStorage.getItem('tasks')) || defaultTasks);
   const [closedownJobs, setClosedownJobs] = useState(() => JSON.parse(localStorage.getItem('closedownJobs')) || defaultClosedownJobs);
+
+  // Atualiza automaticamente o título da aba superior do navegador
+  useEffect(() => {
+    document.title = 'David, the best manager';
+  }, []);
 
   // Carrega dados do Firebase ao abrir o site
   const loadFromCloud = async () => {
@@ -152,10 +181,9 @@ export default function App() {
       const data = await res.json();
 
       if (!data) {
-        // Primeira vez com o banco vazio: sobe os dados atuais automaticamente
         const initialPayload = {
-          roles,
-          employees,
+          roles: sortByName(roles),
+          employees: sortByName(employees),
           breakRules,
           tasks,
           closedownJobs,
@@ -170,8 +198,8 @@ export default function App() {
         return;
       }
 
-      const loadedRoles = toArray(data.roles, defaultRoles);
-      const loadedEmployees = toArray(data.employees, defaultEmployees);
+      const loadedRoles = sortByName(toArray(data.roles, defaultRoles));
+      const loadedEmployees = sortByName(toArray(data.employees, defaultEmployees));
       const loadedBreakRules = toArray(data.breakRules, defaultBreakRules);
       const loadedTasks = toArray(data.tasks, defaultTasks);
       const loadedClosedownJobs = toArray(data.closedownJobs, defaultClosedownJobs);
@@ -220,8 +248,16 @@ export default function App() {
     }
   };
 
-  const updateRoles = (next) => { setRoles(next); saveSectionToCloud('roles', next); };
-  const updateEmployees = (next) => { setEmployees(next); saveSectionToCloud('employees', next); };
+  const updateRoles = (next) => {
+    const sorted = sortByName(next);
+    setRoles(sorted);
+    saveSectionToCloud('roles', sorted);
+  };
+  const updateEmployees = (next) => {
+    const sorted = sortByName(next);
+    setEmployees(sorted);
+    saveSectionToCloud('employees', sorted);
+  };
   const updateBreakRules = (next) => { setBreakRules(next); saveSectionToCloud('breakRules', next); };
   const updateTasks = (next) => { setTasks(next); saveSectionToCloud('tasks', next); };
   const updateClosedownJobs = (next) => { setClosedownJobs(next); saveSectionToCloud('closedownJobs', next); };
@@ -237,15 +273,9 @@ export default function App() {
     }
   };
 
-  const calculateBreak = (empId, startH, startM, endH, endM) => {
+  const calculateBreak = (empId, duration) => {
     const emp = employees.find(e => e.id.toString() === empId.toString());
     if (!emp) return '0';
-
-    const sH = parseInt(startH, 10), sM = parseInt(startM, 10);
-    const eH = parseInt(endH, 10), eM = parseInt(endM, 10);
-
-    let duration = (eH + eM / 60) - (sH + sM / 60);
-    if (duration < 0) duration += 24;
 
     let breakText = '0';
     const applicableRule = breakRules.find(r => duration >= r.minHours && duration <= r.maxHours);
@@ -260,11 +290,91 @@ export default function App() {
     return breakText;
   };
 
+  const handleAddShift = ({ empId, name, role, isBOH, startH, startM, endH, endM }) => {
+    const { duration, isDual, isAMOnly } = getShiftTiming(startH, startM, endH, endM);
+    const start = `${startH}:${startM}`;
+    const timeStr = `${startH}:${startM}-${endH}:${endM}`;
+    const baseId = Date.now() + Math.random();
+
+    if (isDual) {
+      let amBreak = '0';
+      let pmBreak = '0';
+
+      if (duration >= 12) {
+        amBreak = '30';
+        pmBreak = '30';
+      } else if (duration >= 10) {
+        amBreak = '30';
+        pmBreak = '15';
+      } else {
+        amBreak = calculateBreak(empId, duration);
+        pmBreak = '0';
+      }
+
+      const amShift = {
+        id: `${baseId}-am`,
+        empId,
+        name,
+        role,
+        isBOH,
+        start,
+        timeStr,
+        breakText: amBreak,
+      };
+      const pmShift = {
+        id: `${baseId}-pm`,
+        empId,
+        name,
+        role,
+        isBOH,
+        start,
+        timeStr,
+        breakText: pmBreak,
+      };
+
+      setSheetData(prev => ({
+        ...prev,
+        amShifts: insertShiftOrdered(prev.amShifts, amShift),
+        pmShifts: insertShiftOrdered(prev.pmShifts, pmShift),
+      }));
+    } else if (isAMOnly) {
+      const amShift = {
+        id: `${baseId}-am`,
+        empId,
+        name,
+        role,
+        isBOH,
+        start,
+        timeStr,
+        breakText: calculateBreak(empId, duration),
+      };
+      setSheetData(prev => ({
+        ...prev,
+        amShifts: insertShiftOrdered(prev.amShifts, amShift),
+      }));
+    } else {
+      const pmShift = {
+        id: `${baseId}-pm`,
+        empId,
+        name,
+        role,
+        isBOH,
+        start,
+        timeStr,
+        breakText: calculateBreak(empId, duration),
+      };
+      setSheetData(prev => ({
+        ...prev,
+        pmShifts: insertShiftOrdered(prev.pmShifts, pmShift),
+      }));
+    }
+  };
+
   const handlePrint = () => {
     window.print();
   };
 
-  const managerList = employees.filter(e => e.role.toLowerCase().includes('manager'));
+  const managerList = sortByName(employees.filter(e => e.role.toLowerCase().includes('manager')));
 
   const syncBadge = {
     loading: { text: '⏳ Loading...', cls: 'bg-slate-700 text-slate-200' },
@@ -515,20 +625,13 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* COL 3: Add Shift */}
+                {/* COL 3: Add Shift (Auto AM / PM) */}
                 <div className="space-y-4 min-w-0">
                   <h3 className="font-semibold text-gray-700 border-b pb-2">Add Shift</h3>
                   <ShiftAdder
                     employees={employees}
                     roles={roles}
-                    calculateBreak={calculateBreak}
-                    onAdd={(shift, type) => {
-                      if (type === 'AM') {
-                        setSheetData(prev => ({ ...prev, amShifts: insertShiftOrdered(prev.amShifts, shift) }));
-                      } else {
-                        setSheetData(prev => ({ ...prev, pmShifts: insertShiftOrdered(prev.pmShifts, shift) }));
-                      }
-                    }}
+                    onAdd={handleAddShift}
                   />
                   <p className="text-xs text-gray-500">
                     💡 Tip: In the sheet below, click and drag any employee's name to reorder (FOH only moves within FOH, and BOH only moves within BOH).
@@ -554,9 +657,9 @@ export default function App() {
 }
 
 // ==========================================
-// SHIFT ADDER
+// SHIFT ADDER (Auto AM / PM Routing)
 // ==========================================
-function ShiftAdder({ employees, roles, calculateBreak, onAdd }) {
+function ShiftAdder({ employees, roles, onAdd }) {
   const [empId, setEmpId] = useState('');
   const [selectedRole, setSelectedRole] = useState('');
 
@@ -565,10 +668,11 @@ function ShiftAdder({ employees, roles, calculateBreak, onAdd }) {
   const [endH, setEndH] = useState('17');
   const [endM, setEndM] = useState('00');
 
-  const [type, setType] = useState('AM');
-
   const hoursOptions = Array.from({ length: 24 }).map((_, i) => i.toString().padStart(2, '0'));
   const minsOptions = ['00', '15', '30', '45'];
+
+  const sortedEmployees = sortByName(employees);
+  const sortedRoles = sortByName(roles);
 
   useEffect(() => {
     if (empId) {
@@ -579,22 +683,30 @@ function ShiftAdder({ employees, roles, calculateBreak, onAdd }) {
     }
   }, [empId, employees]);
 
+  const { isDual, isAMOnly } = getShiftTiming(startH, startM, endH, endM);
+  const autoShiftLabel = isDual ? 'Auto: AM + PM Shifts' : isAMOnly ? 'Auto: AM Shift' : 'Auto: PM Shift';
+  const autoShiftBadgeCls = isDual
+    ? 'bg-purple-100 text-purple-800 border-purple-200'
+    : isAMOnly
+      ? 'bg-amber-100 text-amber-800 border-amber-200'
+      : 'bg-blue-100 text-blue-800 border-blue-200';
+
   const handleAdd = () => {
     if (!empId || !selectedRole) return;
     const emp = employees.find(e => e.id.toString() === empId.toString());
     const roleObj = roles.find(r => r.name === selectedRole);
-    const breakText = calculateBreak(empId, startH, startM, endH, endM);
+    if (!emp) return;
 
     onAdd({
-      id: Date.now() + Math.random(),
       empId,
       name: emp.name,
       role: selectedRole,
       isBOH: roleObj ? roleObj.isBOH : false,
-      start: `${startH}:${startM}`,
-      timeStr: `${startH}:${startM}-${endH}:${endM}`,
-      breakText
-    }, type);
+      startH,
+      startM,
+      endH,
+      endM,
+    });
 
     setEmpId('');
     setSelectedRole('');
@@ -605,12 +717,12 @@ function ShiftAdder({ employees, roles, calculateBreak, onAdd }) {
       <div className="space-y-3 mb-3">
         <select className="w-full p-2 border rounded text-sm bg-white" value={empId} onChange={e => setEmpId(e.target.value)}>
           <option value="">1. Select Employee...</option>
-          {employees.map(e => <option key={e.id} value={e.id}>{e.name} {e.under18 ? '(U18)' : ''}</option>)}
+          {sortedEmployees.map(e => <option key={e.id} value={e.id}>{e.name} {e.under18 ? '(U18)' : ''}</option>)}
         </select>
 
         <select className="w-full p-2 border rounded text-sm bg-white" value={selectedRole} onChange={e => setSelectedRole(e.target.value)} disabled={!empId}>
           <option value="">2. Position for this shift...</option>
-          {roles.map(r => <option key={r.id} value={r.name}>{r.name} {r.isBOH ? '(BOH)' : ''}</option>)}
+          {sortedRoles.map(r => <option key={r.id} value={r.name}>{r.name} {r.isBOH ? '(BOH)' : ''}</option>)}
         </select>
 
         <div className="flex items-center space-x-2 text-sm">
@@ -628,13 +740,12 @@ function ShiftAdder({ employees, roles, calculateBreak, onAdd }) {
         </div>
       </div>
 
-      <div className="flex space-x-2 pt-2 border-t">
-        <select className="p-2 border rounded text-sm flex-1 bg-white" value={type} onChange={e => setType(e.target.value)}>
-          <option value="AM">AM Shift</option>
-          <option value="PM">PM Shift</option>
-        </select>
-        <button onClick={handleAdd} className="bg-green-600 hover:bg-green-700 text-white p-2 rounded flex-1 flex justify-center items-center font-bold">
-          ➕ Add
+      <div className="space-y-2 pt-2 border-t">
+        <div className={`text-xs font-semibold text-center py-1 px-2 rounded border ${autoShiftBadgeCls}`}>
+          {autoShiftLabel}
+        </div>
+        <button onClick={handleAdd} className="w-full bg-green-600 hover:bg-green-700 text-white p-2 rounded flex justify-center items-center font-bold">
+          ➕ Add Shift
         </button>
       </div>
     </div>
@@ -653,6 +764,9 @@ function ManagementTab({ roles, setRoles, employees, setEmployees, breakRules, s
   const [editRuleId, setEditRuleId] = useState(null);
   const [editRuleForm, setEditRuleForm] = useState({});
 
+  const sortedRoles = sortByName(roles);
+  const sortedEmployees = sortByName(employees);
+
   const addRole = (e) => {
     e.preventDefault();
     if (newRoleName.trim()) {
@@ -668,7 +782,7 @@ function ManagementTab({ roles, setRoles, employees, setEmployees, breakRules, s
     const formData = new FormData(e.target);
     const newEmp = {
       id: Date.now(),
-      name: formData.get('name'),
+      name: formData.get('name').trim(),
       role: formData.get('role'),
       under18: formData.get('under18') === 'on'
     };
@@ -679,7 +793,7 @@ function ManagementTab({ roles, setRoles, employees, setEmployees, breakRules, s
   };
   const deleteEmployee = (id) => setEmployees(employees.filter(e => e.id !== id));
   const saveEditEmployee = () => {
-    setEmployees(employees.map(e => e.id === editEmpId ? editEmpForm : e));
+    setEmployees(employees.map(e => e.id === editEmpId ? { ...editEmpForm, name: editEmpForm.name.trim() } : e));
     setEditEmpId(null);
   };
 
@@ -711,7 +825,7 @@ function ManagementTab({ roles, setRoles, employees, setEmployees, breakRules, s
     <div className="max-w-7xl mx-auto mt-6 px-4 noprint">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
-        {/* Roles */}
+        {/* Roles (A-Z) */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden col-span-1 lg:col-span-1">
           <div className="bg-gray-50 px-6 py-4 border-b border-gray-200 flex items-center">
             <span className="mr-2">🏷️</span>
@@ -727,7 +841,7 @@ function ManagementTab({ roles, setRoles, employees, setEmployees, breakRules, s
               <button type="submit" className="bg-indigo-600 text-white px-3 rounded hover:bg-indigo-700">+</button>
             </form>
             <ul className="space-y-2 max-h-64 overflow-y-auto">
-              {roles.map((r) => (
+              {sortedRoles.map((r) => (
                 <li key={r.id} className="flex justify-between items-center text-sm p-2 bg-gray-50 border rounded group">
                   <span className="truncate flex-1 pr-2">{r.name} {r.isBOH && <span className="ml-2 text-[10px] bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-bold">BOH</span>}</span>
                   <div className="space-x-2 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -739,7 +853,7 @@ function ManagementTab({ roles, setRoles, employees, setEmployees, breakRules, s
           </div>
         </div>
 
-        {/* Team Members */}
+        {/* Team Members (A-Z) */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden col-span-1 lg:col-span-2">
           <div className="bg-gray-50 px-6 py-4 border-b border-gray-200 flex items-center">
             <span className="mr-2">👥</span>
@@ -750,7 +864,7 @@ function ManagementTab({ roles, setRoles, employees, setEmployees, breakRules, s
               <input name="name" placeholder="Name" className="flex-1 p-2 border rounded" required />
               <select name="role" className="flex-1 p-2 border rounded bg-white" required>
                 <option value="">Default Position...</option>
-                {roles.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}
+                {sortedRoles.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}
               </select>
               <label className="flex items-center space-x-2 bg-gray-50 px-3 border rounded cursor-pointer">
                 <input name="under18" type="checkbox" className="h-4 w-4" />
@@ -770,13 +884,13 @@ function ManagementTab({ roles, setRoles, employees, setEmployees, breakRules, s
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {employees.map(emp => (
+                  {sortedEmployees.map(emp => (
                     editEmpId === emp.id ? (
                       <tr key={emp.id} className="bg-indigo-50">
                         <td className="p-2"><input className="w-full p-1 border rounded" value={editEmpForm.name} onChange={e => setEditEmpForm({ ...editEmpForm, name: e.target.value })} /></td>
                         <td className="p-2">
                           <select className="w-full p-1 border rounded bg-white" value={editEmpForm.role} onChange={e => setEditEmpForm({ ...editEmpForm, role: e.target.value })}>
-                            {roles.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}
+                            {sortedRoles.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}
                           </select>
                         </td>
                         <td className="p-2 text-center"><input type="checkbox" checked={editEmpForm.under18} onChange={e => setEditEmpForm({ ...editEmpForm, under18: e.target.checked })} /></td>

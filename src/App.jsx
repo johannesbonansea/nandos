@@ -392,11 +392,26 @@ export default function App() {
           color: #111827;
         }
         @media print {
-          @page { size: A4 landscape; margin: 4mm; }
-          body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          @page { size: A4 landscape; margin: 0; }
+          html, body {
+            margin: 0 !important;
+            padding: 0 !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
           .noprint { display: none !important; }
           .print-only { display: block !important; }
-          .a4-container { width: 289mm; height: 196mm; margin: 0 auto; background: white; overflow: hidden; page-break-after: avoid; }
+          .a4-container {
+            width: 297mm;
+            height: 204mm;
+            margin: 0 auto;
+            padding: 4mm !important;
+            box-sizing: border-box;
+            background: white;
+            overflow: hidden;
+            page-break-after: avoid;
+            break-after: avoid;
+          }
         }
         @media screen {
           .print-only { display: none !important; }
